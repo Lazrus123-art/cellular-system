@@ -947,3 +947,56 @@ window.toggleSeedMaster = toggleSeedMaster;
 window.resetView = resetView;
 window.clearScreen = clearScreen;
 window.toggleSound = toggleSound;
+
+// ===== 音效测试按钮 =====
+const soundTestButton = document.createElement('button');
+
+soundTestButton.textContent = '♫ 测试音效';
+
+soundTestButton.style.cssText = `
+    position: fixed;
+    right: 25px;
+    bottom: 25px;
+    z-index: 9999;
+    padding: 12px 22px;
+    color: #00f0ff;
+    background: rgba(0, 20, 35, 0.9);
+    border: 1px solid #00f0ff;
+    border-radius: 8px;
+    font-size: 14px;
+    cursor: pointer;
+    box-shadow: 0 0 15px rgba(0, 240, 255, 0.3);
+`;
+
+soundTestButton.onclick = async function () {
+    soundEnabled = true;
+
+    const ac = getAudioContext();
+
+    if (!ac) {
+        alert('浏览器不支持 Web Audio API');
+        return;
+    }
+
+    try {
+        await ac.resume();
+
+        playTone(523, 0.25, 'sine', 0.15, 784);
+
+        setTimeout(() => {
+            playTone(784, 0.25, 'sine', 0.15, 1046);
+        }, 300);
+
+        soundTestButton.textContent = '♫ 正在测试';
+
+        setTimeout(() => {
+            soundTestButton.textContent = '♫ 测试音效';
+        }, 800);
+
+    } catch (error) {
+        console.error('音效启动失败：', error);
+        alert('音效启动失败，请检查浏览器');
+    }
+};
+
+document.body.appendChild(soundTestButton);
