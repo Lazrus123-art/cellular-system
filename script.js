@@ -1,20 +1,26 @@
 
-// Hajime Kutsuwada 风格 - 纯手势生物细胞交互系统 V3
-// 补齐动画、手势、细胞吞吃和音效
+/* Hajime Kutsuwada 风格
+   纯手势生物细胞交互系统 V3
+   完整版：动画 + 手势 + 细胞生成 + 细胞吞吃 + 音效
+*/
 
 const canvas = document.getElementById('neuralCanvas');
 const ctx = canvas.getContext('2d');
 
-let width, height;
+let width = 0;
+let height = 0;
+
 let currentLayout = 'dna';
 let cells = [];
 let particles = [];
 let masterNeuron = null;
+
 let isMasterActive = true;
 let frameCount = 0;
 let lastTime = performance.now();
 let fps = 60;
 let eatenCount = 0;
+
 let rotationAngleY = 0;
 let targetRotationAngleY = 0;
 
@@ -31,92 +37,114 @@ let cameraStarted = false;
 let lastPinch = false;
 let lastIndexUp = false;
 
-function resize() {
-    width = canvas.width = window.innerWidth;
-    height = canvas.height = window.innerHeight;
-    if (cells.length && currentLayout !== 'random') initCells();
-}
-
-window.addEventListener('resize', resize);
-
-// ==================== 音效系统 ====================
+// ================= 音效系统 =================
 
 function getAudioContext() {
     if (!soundEnabled) return null;
 
     if (!audioContext) {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (!AudioCtx) return null;
-        audioContext = new AudioCtx();
-    }
+        const AudioCtx =
+            window.AudioContext || window.webkitAudioContext;
 
-    if (audioContext.state === 'suspended') {
-        audioContext.resume();
+        if (!AudioCtx) {
+            console.warn('浏览器不支持 Web Audio API');
+            return null;
+        }
+
+        audioContext = new AudioCtx();
     }
 
     return audioContext;
 }
 
-function playTone(
+// 异步启动音频，确保声音真正播放
+async function playTone(
     freq = 440,
     duration = 0.12,
     type = 'sine',
-    volume = 0.045,
+    volume = 0.07,
     endFreq = null
 ) {
+    if (!soundEnabled) return;
+
     const ac = getAudioContext();
     if (!ac) return;
 
-    const osc = ac.createOscillator();
-    const gain = ac.createGain();
-    const now = ac.currentTime;
+    try {
+        if (ac.state !== 'running') {
+            await ac.resume();
+        }
 
-    osc.type = type;
-    osc.frequency.setValueAtTime(Math.max(30, freq), now);
+        if (!soundEnabled || ac.state !== 'running') return;
 
-    if (endFreq !== null) {
-        osc.frequency.exponentialRampToValueAtTime(
-            Math.max(30, endFreq),
+        const osc = ac.createOscillator();
+        const gain = ac.createGain();
+        const now = ac.currentTime;
+
+        osc.type = type;
+        osc.frequency.setValueAtTime(Math.max(30, freq), now);
+
+        if (endFreq !== null) {
+            osc.frequency.exponentialRampToValueAtTime(
+                Math.max(30, endFreq),
+                now + duration
+            );
+        }
+
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(
+            volume,
+            now + 0.015
+        );
+        gain.gain.exponentialRampToValueAtTime(
+            0.0001,
             now + duration
         );
+
+        osc.connect(gain);
+        gain.connect(ac.destination);
+
+        osc.start(now);
+        osc.stop(now + duration + 0.03);
+
+    } catch (error) {
+        console.error('音效播放失败：', error);
     }
-
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(volume, now + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
-
-    osc.connect(gain);
-    gain.connect(ac.destination);
-
-    osc.start(now);
-    osc.stop(now + duration + 0.02);
 }
 
+// 新细胞生成：清脆电子音
 function playSpawnSound() {
-    playTone(520, 0.10, 'sine', 0.035, 880);
+    playTone(520, 0.14, 'sine', 0.09, 880);
+
     setTimeout(() => {
-        playTone(880, 0.08, 'triangle', 0.018, 1180);
-    }, 45);
+        playTone(880, 0.12, 'triangle', 0.07, 1180);
+    }, 70);
 }
 
+// 细胞吞吃：低沉吸入音
 function playEatSound() {
-    playTone(360, 0.22, 'sawtooth', 0.025, 85);
+    playTone(360, 0.25, 'sawtooth', 0.075, 85);
+
     setTimeout(() => {
-        playTone(180, 0.16, 'sine', 0.025, 65);
-    }, 65);
+        playTone(180, 0.20, 'sine', 0.065, 65);
+    }, 100);
 }
 
+// 布局切换音
 function playLayoutSound() {
-    playTone(260, 0.08, 'square', 0.018, 520);
+    playTone(260, 0.08, 'square', 0.035, 520);
+
     setTimeout(() => {
-        playTone(520, 0.12, 'sine', 0.02, 760);
-    }, 65);
+        playTone(520, 0.12, 'sine', 0.04, 760);
+    }, 80);
 }
 
+// 主神经元激活音
 function playActivationSound() {
-    playTone(220, 0.28, 'sine', 0.035, 660);
+    playTone(220, 0.28, 'sine', 0.06, 660);
+
     setTimeout(() => {
-        playTone(660, 0.18, 'triangle', 0.025, 990);
+        playTone(660, 0.18, 'triangle', 0.05, 990);
     }, 100);
 }
 
@@ -126,15 +154,17 @@ function toggleSound() {
     const btn = document.getElementById('soundToggle');
 
     if (btn) {
-        btn.textContent = soundEnabled ? '音效：开启' : '音效：关闭';
+        btn.textContent = soundEnabled
+            ? '音效：开启'
+            : '音效：关闭';
     }
 
     if (soundEnabled) {
-        playTone(660, 0.1, 'sine', 0.025, 880);
+        playTone(660, 0.15, 'sine', 0.08, 880);
     }
 }
 
-// ==================== 细胞类 ====================
+// ================= 细胞类 =================
 
 class Cell {
     constructor(x, y, type = 'normal', cellStyle = 0) {
@@ -157,6 +187,7 @@ class Cell {
 
         this.targetRadius = this.radius;
         this.id = Math.floor(Math.random() * 900) + 100;
+
         this.pulsePhase = Math.random() * Math.PI * 2;
         this.dnaOffset = Math.random() * Math.PI * 2;
 
@@ -202,14 +233,12 @@ class Cell {
                 this.baseY - cy
             );
 
-            const currentAngle =
-                Math.atan2(this.baseY - cy, this.baseX - cx) + 0.0025;
+            const angle =
+                Math.atan2(this.baseY - cy, this.baseX - cx)
+                + 0.0025;
 
-            const targetX =
-                cx + Math.cos(currentAngle) * dist;
-
-            const targetY =
-                cy + Math.sin(currentAngle) * dist;
+            const targetX = cx + Math.cos(angle) * dist;
+            const targetY = cy + Math.sin(angle) * dist;
 
             this.baseX = targetX;
             this.baseY = targetY;
@@ -285,7 +314,12 @@ class Cell {
 
             ctx.fillStyle = '#ffffff';
             ctx.beginPath();
-            ctx.arc(0, 0, currentRadius * 0.3, 0, Math.PI * 2);
+            ctx.arc(
+                0, 0,
+                currentRadius * 0.3,
+                0,
+                Math.PI * 2
+            );
             ctx.fill();
 
             const masterTag =
@@ -306,8 +340,7 @@ class Cell {
             }
 
         } else {
-
-            // 细胞样式一
+            // 样式一：五边形细胞
             if (this.cellStyle === 0) {
                 ctx.strokeStyle = 'rgba(0, 240, 255, 0.9)';
                 ctx.fillStyle = 'rgba(0, 240, 255, 0.15)';
@@ -321,7 +354,6 @@ class Cell {
                         this.pulsePhase * 0.2;
 
                     const r = currentRadius * this.lobes[i];
-
                     const px = Math.cos(a) * r;
                     const py = Math.sin(a) * r;
 
@@ -336,7 +368,7 @@ class Cell {
                 ctx.fill();
                 ctx.stroke();
 
-            // 细胞样式二
+            // 样式二：放射状细胞
             } else if (this.cellStyle === 1) {
                 ctx.strokeStyle = 'rgba(236, 72, 153, 0.9)';
                 ctx.lineWidth = 1.2;
@@ -350,6 +382,7 @@ class Cell {
                         (1.1 + Math.sin(this.pulsePhase + i) * 0.2);
 
                     ctx.beginPath();
+
                     ctx.moveTo(
                         Math.cos(a) * r1,
                         Math.sin(a) * r1
@@ -363,14 +396,19 @@ class Cell {
                     ctx.stroke();
                 }
 
-            // 细胞样式三
+            // 样式三：圆形细胞
             } else if (this.cellStyle === 2) {
                 ctx.fillStyle = 'rgba(168, 85, 247, 0.25)';
                 ctx.strokeStyle = '#a855f7';
                 ctx.lineWidth = 1.5;
 
                 ctx.beginPath();
-                ctx.arc(0, 0, currentRadius, 0, Math.PI * 2);
+                ctx.arc(
+                    0, 0,
+                    currentRadius,
+                    0,
+                    Math.PI * 2
+                );
                 ctx.fill();
                 ctx.stroke();
 
@@ -395,7 +433,7 @@ class Cell {
 
                 ctx.fill();
 
-            // 细胞样式四
+            // 样式四：方形细胞
             } else {
                 ctx.strokeStyle = 'rgba(0, 240, 255, 0.7)';
                 ctx.lineWidth = 1;
@@ -434,7 +472,7 @@ class Cell {
     }
 }
 
-// ==================== 初始化细胞 ====================
+// ================= 初始化细胞 =================
 
 function initCells() {
     cells = [];
@@ -456,7 +494,8 @@ function initCells() {
     const cy = height / 2;
 
     for (let i = 0; i < count; i++) {
-        let x, y;
+        let x;
+        let y;
 
         if (currentLayout === 'chessboard') {
             const cols = 8;
@@ -504,11 +543,11 @@ function initCells() {
     updateNodeCounter();
 }
 
-// ==================== 新增细胞 ====================
+// ================= 生成细胞 =================
 
 function spawnCellAt(x, y) {
     const normalCells =
-        cells.filter(c => c.type === 'normal').length;
+        cells.filter(cell => cell.type === 'normal').length;
 
     if (normalCells >= 120) return;
 
@@ -519,10 +558,14 @@ function spawnCellAt(x, y) {
     );
 
     updateNodeCounter();
+
+    // 生成细胞时播放音效
     playSpawnSound();
+
+    console.log('细胞生成，音效触发');
 }
 
-// ==================== 粒子特效 ====================
+// ================= 粒子特效 =================
 
 class Spark {
     constructor(x, y) {
@@ -561,7 +604,7 @@ class Spark {
     }
 }
 
-// ==================== HUD 数据 ====================
+// ================= HUD =================
 
 function updateNodeCounter() {
     const el = document.getElementById('nodeCounter');
@@ -602,7 +645,7 @@ function updateHUD() {
     }
 }
 
-// ==================== 按钮功能 ====================
+// ================= 按钮功能 =================
 
 function setLayout(layout) {
     if (![
@@ -669,10 +712,10 @@ function clearScreen() {
         tag.classList.add('hidden');
     }
 
-    playTone(180, 0.18, 'triangle', 0.025, 70);
+    playTone(180, 0.18, 'triangle', 0.06, 70);
 }
 
-// ==================== 细胞吞吃 ====================
+// ================= 细胞吞吃 =================
 
 function consumeNearbyCells() {
     if (!masterNeuron || !isMasterActive) return;
@@ -700,6 +743,7 @@ function consumeNearbyCells() {
             }
 
             cells.splice(i, 1);
+
             eatenCount++;
             consumed++;
         }
@@ -707,11 +751,19 @@ function consumeNearbyCells() {
 
     if (consumed > 0) {
         updateNodeCounter();
+
+        // 发生吞吃时播放音效
         playEatSound();
+
+        console.log(
+            '细胞吞吃完成，数量：',
+            consumed,
+            '吞吃音效已触发'
+        );
     }
 }
 
-// ==================== 主动画循环 ====================
+// ================= 动画循环 =================
 
 function animate(now) {
     requestAnimationFrame(animate);
@@ -764,7 +816,7 @@ function animate(now) {
     }
 }
 
-// ==================== 手势识别 ====================
+// ================= 手势识别 =================
 
 function setGestureText(text) {
     const el = document.getElementById('gestureStatus');
@@ -797,6 +849,7 @@ function onHandResults(results) {
     const indexTip = hand[8];
     const thumbTip = hand[4];
     const indexPip = hand[6];
+
     const middleTip = hand[12];
     const middlePip = hand[10];
 
@@ -822,7 +875,7 @@ function onHandResults(results) {
         setGestureText('双指捏合 · 旋转视角');
 
         if (!lastPinch) {
-            playTone(300, 0.08, 'sine', 0.02, 450);
+            playTone(300, 0.08, 'sine', 0.04, 450);
         }
 
     } else if (indexUp && !middleUp) {
@@ -850,7 +903,7 @@ function onHandResults(results) {
     lastIndexUp = indexUp && !middleUp;
 }
 
-// ==================== 摄像头启动 ====================
+// ================= 摄像头 =================
 
 async function startCamera() {
     if (cameraStarted) return;
@@ -923,80 +976,47 @@ async function startCamera() {
     }
 }
 
-// ==================== 页面启动 ====================
+// ================= 音频初始化 =================
 
-// 用户第一次点击页面后，浏览器才允许播放音效
-document.addEventListener(
-    'pointerdown',
-    () => {
-        if (soundEnabled) {
-            getAudioContext();
+// 第一次点击页面时启动音频上下文
+document.addEventListener('pointerdown', async () => {
+    if (!soundEnabled) return;
+
+    const ac = getAudioContext();
+
+    if (ac && ac.state !== 'running') {
+        try {
+            await ac.resume();
+            console.log('音频系统已启动');
+        } catch (error) {
+            console.error('音频启动失败：', error);
         }
-    },
-    { once: true }
-);
+    }
+}, { once: true });
+
+// ================= 页面启动 =================
+
+function resize() {
+    width = canvas.width = window.innerWidth;
+    height = canvas.height = window.innerHeight;
+
+    if (cells.length && currentLayout !== 'random') {
+        initCells();
+    }
+}
+
+window.addEventListener('resize', resize);
 
 resize();
 initCells();
+
 requestAnimationFrame(animate);
 startCamera();
 
-// 供 HTML 按钮调用
+// ================= 暴露给 HTML 按钮 =================
+
 window.setLayout = setLayout;
 window.toggleSeedMaster = toggleSeedMaster;
 window.resetView = resetView;
 window.clearScreen = clearScreen;
 window.toggleSound = toggleSound;
-
-// ===== 音效测试按钮 =====
-const soundTestButton = document.createElement('button');
-
-soundTestButton.textContent = '♫ 测试音效';
-
-soundTestButton.style.cssText = `
-    position: fixed;
-    right: 25px;
-    bottom: 25px;
-    z-index: 9999;
-    padding: 12px 22px;
-    color: #00f0ff;
-    background: rgba(0, 20, 35, 0.9);
-    border: 1px solid #00f0ff;
-    border-radius: 8px;
-    font-size: 14px;
-    cursor: pointer;
-    box-shadow: 0 0 15px rgba(0, 240, 255, 0.3);
-`;
-
-soundTestButton.onclick = async function () {
-    soundEnabled = true;
-
-    const ac = getAudioContext();
-
-    if (!ac) {
-        alert('浏览器不支持 Web Audio API');
-        return;
-    }
-
-    try {
-        await ac.resume();
-
-        playTone(523, 0.25, 'sine', 0.15, 784);
-
-        setTimeout(() => {
-            playTone(784, 0.25, 'sine', 0.15, 1046);
-        }, 300);
-
-        soundTestButton.textContent = '♫ 正在测试';
-
-        setTimeout(() => {
-            soundTestButton.textContent = '♫ 测试音效';
-        }, 800);
-
-    } catch (error) {
-        console.error('音效启动失败：', error);
-        alert('音效启动失败，请检查浏览器');
-    }
-};
-
-document.body.appendChild(soundTestButton);
